@@ -1,0 +1,894 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Модифицированные Шахматы</title>
+<style>
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    background-color: #1a1618;
+    color: #f4f1f2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin: 0;
+    padding: 16px 10px;
+  }
+  h1 {
+    margin: 0 0 10px 0;
+    font-size: 22px;
+    letter-spacing: 0.5px;
+    text-align: center;
+  }
+  #status {
+    font-size: 16px;
+    font-weight: bold;
+    margin-bottom: 14px;
+    padding: 10px 16px;
+    background: #2b2328;
+    border: 1px solid #4a353f;
+    border-radius: 8px;
+    text-align: center;
+    width: min(92vw, 480px);
+  }
+  .board {
+    display: grid;
+    grid-template-columns: repeat(8, min(11vw, 58px));
+    grid-template-rows: repeat(8, min(11vw, 58px));
+    border: 4px solid #52323c;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+    user-select: none;
+  }
+  .cell {
+    width: min(11vw, 58px);
+    height: min(11vw, 58px);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    font-size: min(7.8vw, 40px);
+    cursor: pointer;
+    position: relative;
+  }
+  .light { background-color: #eeeed2; color: #000; }
+  .dark { background-color: #769656; color: #000; }
+  .selected { background-color: #d4af37 !important; }
+  .valid-move::after {
+    content: '';
+    width: 16px;
+    height: 16px;
+    background: rgba(0, 0, 0, 0.28);
+    border-radius: 50%;
+    position: absolute;
+  }
+  .valid-capture {
+    box-shadow: inset 0 0 0 4px rgba(230, 35, 35, 0.85);
+  }
+  .in-check {
+    background-color: #e03e3e !important;
+  }
+  .frozen-badge {
+    position: absolute;
+    top: 2px;
+    right: 3px;
+    font-size: 11px;
+    background: #2196f3;
+    color: white;
+    border-radius: 50%;
+    width: 15px;
+    height: 15px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: bold;
+  }
+  #controls {
+    margin-top: 14px;
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    justify-content: center;
+    width: min(92vw, 480px);
+  }
+  button {
+    padding: 10px 16px;
+    font-size: 14px;
+    cursor: pointer;
+    border: none;
+    border-radius: 6px;
+    background: #c62828;
+    color: white;
+    font-weight: bold;
+  }
+  button:hover { background: #b71c1c; }
+  button.secondary { background: #444; }
+  button.secondary:hover { background: #555; }
+  #promo-modal {
+    display: none;
+    position: fixed;
+    top: 0; left: 0; width: 100%; height: 100%;
+    background: rgba(0,0,0,0.75);
+    justify-content: center;
+    align-items: center;
+    z-index: 100;
+  }
+  .modal-content {
+    background: #2b2328;
+    border: 1px solid #52323c;
+    padding: 20px;
+    border-radius: 10px;
+    text-align: center;
+    max-width: 92vw;
+  }
+  .promo-choices {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+    flex-wrap: wrap;
+    margin-top: 15px;
+  }
+  .promo-btn {
+    font-size: 34px;
+    background: #44373e;
+    padding: 8px 12px;
+    border-radius: 8px;
+  }
+  .promo-btn:disabled {
+    opacity: 0.3;
+    cursor: not-allowed;
+  }
+  .rules-hint {
+    width: min(92vw, 560px);
+    font-size: 13px;
+    color: #bbb;
+    margin-top: 18px;
+    line-height: 1.55;
+  }
+</style>
+</head>
+<body>
+
+<h1>Модифицированные Шахматы</h1>
+<div id="status">Ход белых</div>
+<div class="board" id="board"></div>
+
+<div id="controls">
+  <button id="activate-frozen-btn" style="display:none; background:#2196f3;" onclick="handleFrozenButtonClick()">✨ Превратить замороженную пешку</button>
+  <button id="end-rush-btn" style="display:none; background:#ff6f00;" onclick="endTurn()">Завершить раш</button>
+  <button class="secondary" onclick="initGame()">Начать заново</button>
+</div>
+
+<div class="rules-hint">
+  <b>Памятка по моду:</b><br>
+  • Вы играете за белых, чёрные — бот (~150 ЭЛО, но с 1% шансом внезапно делает лучший ход).<br>
+  • Пешка на 8/1 горизонтали может остаться пешкой (<b>❄</b>). Превращение доступно бонусом в свой ход, но новой фигурой нельзя ходить в этот же ход (кроме спасения от пата).<br>
+  • Превратиться в <b>Короля</b> можно только под шахом.<br>
+  • Короли могут стоять рядом, но не бьют друг друга; рубить их можно, если королей >1 или есть угрожающие пешки.<br>
+  • Встречный шах при последних королях без угрожающих пешек даёт <b>Ничью (6-й вариант)</b>.<br>
+  • <b>Кровавый раш:</b> срубил фигуру — получи ещё 1 ход в этот же ход (нельзя рубить короля, если он неприкасаем).<br>
+  • <b>Ярость под шахом:</b> если твой король под шахом, фигуры могут идти на взятия даже без спасения короля от шаха.<br>
+  • <b>Штурмовой бросок пешки:</b> на предпоследней линии пешка может по диагонали через пустую клетку срубить фигуру на 2 клетки вперёд.
+</div>
+
+<div id="promo-modal">
+  <div class="modal-content">
+    <h3 id="promo-title">Выберите фигуру для превращения</h3>
+    <div class="promo-choices" id="promo-choices"></div>
+    <br>
+    <button class="secondary" id="close-promo" onclick="closePromoModal()">Отмена</button>
+  </div>
+</div>
+<script>
+const PIECES = {
+  w: { K: '♔', Q: '♕', R: '♖', B: '♗', N: '♘', P: '♙' },
+  b: { K: '♚', Q: '♛', R: '♜', B: '♝', N: '♞', P: '♟' }
+};
+
+const PIECE_VALUES = {
+  P: 100,
+  N: 320,
+  B: 330,
+  R: 500,
+  Q: 900,
+  K: 20000
+};
+
+const BOT_COLOR = 'b';
+
+let board = [];
+let turn = 'w';
+let selected = null;
+let validMoves = [];
+let gameOver = false;
+let lockedPiecePos = null;
+let promoTarget = null;
+let isBonusPromo = false;
+let pickingFrozenForPromo = false;
+let wasInCheckAtStartOfTurn = false;
+let rushMovesLeft = 0;
+let botTimer = null;
+
+function initGame() {
+  if (botTimer) {
+    clearTimeout(botTimer);
+    botTimer = null;
+  }
+  const layout = [
+    ['bR','bN','bB','bQ','bK','bB','bN','bR'],
+    ['bP','bP','bP','bP','bP','bP','bP','bP'],
+    [null,null,null,null,null,null,null,null],
+    [null,null,null,null,null,null,null,null],
+    [null,null,null,null,null,null,null,null],
+    [null,null,null,null,null,null,null,null],
+    ['wP','wP','wP','wP','wP','wP','wP','wP'],
+    ['wR','wN','wB','wQ','wK','wB','wN','wR']
+  ];
+  board = layout.map(row => row.map(cell => cell ? { color: cell[0], type: cell[1], frozen: false } : null));
+  turn = 'w';
+  selected = null;
+  validMoves = [];
+  gameOver = false;
+  lockedPiecePos = null;
+  pickingFrozenForPromo = false;
+  wasInCheckAtStartOfTurn = false;
+  rushMovesLeft = 0;
+  updateTurnState();
+  render();
+}
+
+function getFrozenPawns(color) {
+  const list = [];
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const p = board[r][c];
+      if (p && p.color === color && p.frozen) list.push({ r, c, piece: p });
+    }
+  }
+  return list;
+}
+
+function getKings(b, color) {
+  const kings = [];
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      if (b[r][c] && b[r][c].color === color && b[r][c].type === 'K') {
+        kings.push({ r, c });
+      }
+    }
+  }
+  return kings;
+}
+
+function hasThreateningPawns(b, color) {
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const p = b[r][c];
+      if (p && p.color === color && p.type === 'P') {
+        if (p.frozen) return true;
+        if (color === 'w' && r <= 2) return true;
+        if (color === 'b' && r >= 5) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function getPseudoMoves(b, r, c) {
+  const p = b[r][c];
+  if (!p) return [];
+  const moves = [];
+  const dir = p.color === 'w' ? -1 : 1;
+  const enemy = p.color === 'w' ? 'b' : 'w';
+
+  const addMove = (nr, nc) => {
+    if (nr < 0 || nr > 7 || nc < 0 || nc > 7) return false;
+    const target = b[nr][nc];
+    if (!target) {
+      moves.push({ r: nr, c: nc });
+      return true;
+    }
+    if (target.color === enemy) {
+      if (p.type === 'K' && target.type === 'K') return false;
+      moves.push({ r: nr, c: nc });
+      return false;
+    }
+    return false;
+  };
+
+  if (p.type === 'P') {
+    if (p.frozen) return [];
+    if (r + dir >= 0 && r + dir <= 7 && !b[r + dir][c]) {
+      moves.push({ r: r + dir, c });
+      const startRow = p.color === 'w' ? 6 : 1;
+      if (r === startRow && !b[r + 2 * dir][c]) {
+        moves.push({ r: r + 2 * dir, c });
+      }
+    }
+    for (const dc of [-1, 1]) {
+      const nr = r + dir;
+      const nc = c + dc;
+      if (nr >= 0 && nr <= 7 && nc >= 0 && nc <= 7) {
+        const target = b[nr][nc];
+        if (target && target.color === enemy) {
+          moves.push({ r: nr, c: nc });
+        }
+      }
+      const assaultRow = p.color === 'w' ? 1 : 6;
+      if (r === assaultRow) {
+        const midR = r + dir;
+        const midC = c + dc;
+        const jumpR = r + 2 * dir;
+        const jumpC = c + 2 * dc;
+        if (
+          midR >= 0 && midR <= 7 && midC >= 0 && midC <= 7 &&
+          jumpR >= 0 && jumpR <= 7 && jumpC >= 0 && jumpC <= 7 &&
+          !b[midR][midC] && b[jumpR][jumpC] && b[jumpR][jumpC].color === enemy
+        ) {
+          moves.push({ r: jumpR, c: jumpC });
+        }
+      }
+    }
+  } else if (p.type === 'N') {
+    for (const [dr, dc] of [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]) {
+      addMove(r + dr, c + dc);
+    }
+  } else if (p.type === 'K') {
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        if (dr !== 0 || dc !== 0) addMove(r + dr, c + dc);
+      }
+    }
+  } else {
+    const dirs = [];
+    if (p.type === 'R' || p.type === 'Q') dirs.push([-1,0],[1,0],[0,-1],[0,1]);
+    if (p.type === 'B' || p.type === 'Q') dirs.push([-1,-1],[-1,1],[1,-1],[1,1]);
+    for (const [dr, dc] of dirs) {
+      let nr = r + dr;
+      let nc = c + dc;
+      while (addMove(nr, nc)) {
+        nr += dr;
+        nc += dc;
+      }
+    }
+  }
+  return moves;
+}
+
+function isKingAttacked(b, color) {
+  const kings = getKings(b, color);
+  if (kings.length === 0) return false;
+  const enemy = color === 'w' ? 'b' : 'w';
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      if (b[r][c] && b[r][c].color === enemy) {
+        const moves = getPseudoMoves(b, r, c);
+        for (const m of moves) {
+          if (kings.some(k => k.r === m.r && k.c === m.c)) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function cloneBoard(b) {
+  return b.map(row => row.map(cell => cell ? { ...cell } : null));
+}
+
+function getLegalMovesForPieceOnBoard(b, color, r, c, ignoreLock = false, lockPos = null, rushLeft = 0) {
+  const p = b[r][c];
+  if (!p || p.color !== color) return [];
+  if (!ignoreLock && lockPos && lockPos.r === r && lockPos.c === c) return [];
+
+  const pseudo = getPseudoMoves(b, r, c);
+  const myKings = getKings(b, color);
+  const canLoseKing = myKings.length > 1 || hasThreateningPawns(b, color);
+  const enemy = color === 'w' ? 'b' : 'w';
+  const isRushExtraMove = rushLeft > 0;
+  const furyActive = isKingAttacked(b, color);
+
+  return pseudo.filter(m => {
+    const targetCell = b[m.r][m.c];
+    const isCapture = !!(targetCell && targetCell.color === enemy);
+
+    if (isRushExtraMove && targetCell && targetCell.type === 'K') {
+      const enemyKingsCount = getKings(b, enemy).length;
+      if (enemyKingsCount <= 1 && !hasThreateningPawns(b, enemy)) return false;
+    }
+
+    const nextB = cloneBoard(b);
+    const captured = nextB[m.r][m.c];
+    nextB[m.r][m.c] = nextB[r][c];
+    nextB[r][c] = null;
+
+    if (captured && captured.type === 'K') {
+      const enemyKingsLeft = getKings(nextB, enemy).length;
+      if (enemyKingsLeft === 0 && !hasThreateningPawns(nextB, enemy)) {
+        return true;
+      }
+    }
+
+    if (canLoseKing) return true;
+
+    if (furyActive && isCapture) return true;
+
+    const stillInCheck = isKingAttacked(nextB, color);
+    if (!stillInCheck) return true;
+
+    const gaveCheck = isKingAttacked(nextB, enemy);
+    if (gaveCheck) return true;
+
+    return false;
+  });
+}
+
+function getAllLegalMovesOnBoard(b, color, lockPos = null, rushLeft = 0) {
+  let all = [];
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      if (b[r][c] && b[r][c].color === color) {
+        const moves = getLegalMovesForPieceOnBoard(b, color, r, c, false, lockPos, rushLeft);
+        moves.forEach(m => all.push({ from: { r, c }, to: m }));
+      }
+    }
+  }
+  if (all.length === 0 && lockPos) {
+    const unlockedMoves = getLegalMovesForPieceOnBoard(b, color, lockPos.r, lockPos.c, true, lockPos, rushLeft);
+    unlockedMoves.forEach(m => all.push({ from: lockPos, to: m }));
+  }
+  return all;
+}
+
+function getLegalMovesForPiece(r, c, ignoreLock = false) {
+  return getLegalMovesForPieceOnBoard(board, turn, r, c, ignoreLock, lockedPiecePos, rushMovesLeft);
+}
+
+function getAllLegalMoves(color) {
+  return getAllLegalMovesOnBoard(board, color, color === turn ? lockedPiecePos : null, color === turn ? rushMovesLeft : 0);
+}
+
+function evaluateBoardForBot(b) {
+  let score = 0;
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const p = b[r][c];
+      if (!p) continue;
+      let val = PIECE_VALUES[p.type] || 0;
+      const centerBonus = (3.5 - Math.abs(3.5 - c)) * 6;
+      const advanceBonus = p.color === BOT_COLOR ? r * 8 : (7 - r) * 8;
+      val += centerBonus + (p.type === 'P' ? advanceBonus * 1.5 : advanceBonus * 0.4);
+      if (p.frozen) val += 450;
+      score += p.color === BOT_COLOR ? val : -val;
+    }
+  }
+  if (isKingAttacked(b, 'w')) score += 90;
+  if (isKingAttacked(b, BOT_COLOR)) score -= 120;
+  return score;
+}
+
+function findBestBotMove(moves) {
+  let bestScore = -Infinity;
+  let bestMoves = [];
+
+  for (const m of moves) {
+    const nb = cloneBoard(board);
+    const movingPiece = nb[m.from.r][m.from.c];
+    const targetPiece = nb[m.to.r][m.to.c];
+    nb[m.to.r][m.to.c] = movingPiece;
+    nb[m.from.r][m.from.c] = null;
+
+    if (movingPiece && movingPiece.type === 'P' && (m.to.r === 0 || m.to.r === 7)) {
+      movingPiece.type = 'Q';
+    }
+
+    let moveScore = evaluateBoardForBot(nb);
+
+    if (targetPiece && targetPiece.color === 'w' && rushMovesLeft === 0) {
+      const rushFollowUps = getAllLegalMovesOnBoard(nb, BOT_COLOR, null, 1);
+      let bestRushBonus = 0;
+      for (const rm of rushFollowUps) {
+        const rb = cloneBoard(nb);
+        rb[rm.to.r][rm.to.c] = rb[rm.from.r][rm.from.c];
+        rb[rm.from.r][rm.from.c] = null;
+        const rushEval = evaluateBoardForBot(rb) - moveScore;
+        if (rushEval > bestRushBonus) bestRushBonus = rushEval;
+      }
+      moveScore += bestRushBonus * 0.85;
+    }
+
+    const humanReplies = getAllLegalMovesOnBoard(nb, 'w', null, 0);
+    if (humanReplies.length === 0) {
+      if (isKingAttacked(nb, 'w')) {
+        moveScore += 50000;
+      }
+    } else {
+      let worstReplyScore = Infinity;
+      for (const hr of humanReplies) {
+        const hb = cloneBoard(nb);
+        const hp = hb[hr.from.r][hr.from.c];
+        hb[hr.to.r][hr.to.c] = hp;
+        hb[hr.from.r][hr.from.c] = null;
+        if (hp && hp.type === 'P' && (hr.to.r === 0 || hr.to.r === 7)) {
+          hp.type = 'Q';
+        }
+        const replyScore = evaluateBoardForBot(hb);
+        if (replyScore < worstReplyScore) worstReplyScore = replyScore;
+      }
+      moveScore = worstReplyScore;
+    }
+
+    if (moveScore > bestScore) {
+      bestScore = moveScore;
+      bestMoves = [m];
+    } else if (moveScore === bestScore) {
+      bestMoves.push(m);
+    }
+  }
+
+  return bestMoves[Math.floor(Math.random() * bestMoves.length)];
+}
+
+function scheduleBotIfNeeded() {
+  if (botTimer) {
+    clearTimeout(botTimer);
+    botTimer = null;
+  }
+  if (!gameOver && turn === BOT_COLOR) {
+    botTimer = setTimeout(makeBotMove, 350);
+  }
+}
+
+function chooseBotPromotionType(isGeniusMoment = false) {
+  const inCheck = isKingAttacked(board, BOT_COLOR);
+  if (isGeniusMoment) {
+    if (inCheck && getKings(board, BOT_COLOR).length === 1) return 'K';
+    return 'Q';
+  }
+  const roll = Math.random();
+  if (inCheck && roll < 0.25) return 'K';
+  const pool = ['Q', 'R', 'B', 'N'];
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+function makeBotMove() {
+  if (gameOver || turn !== BOT_COLOR) return;
+
+  const isGeniusMoment = Math.random() < 0.01;
+
+  const frozenList = getFrozenPawns(BOT_COLOR);
+  if (frozenList.length > 0 && (isGeniusMoment || Math.random() < 0.35)) {
+    const chosenFrozen = frozenList[Math.floor(Math.random() * frozenList.length)];
+    promoTarget = { r: chosenFrozen.r, c: chosenFrozen.c };
+    isBonusPromo = true;
+    applyPromotion(chooseBotPromotionType(isGeniusMoment));
+    if (gameOver || turn !== BOT_COLOR) return;
+  }
+
+  const moves = getAllLegalMoves(BOT_COLOR);
+  if (moves.length === 0) {
+    if (rushMovesLeft > 0) endTurn();
+    return;
+  }
+
+  let selectedMove = null;
+
+  if (isGeniusMoment) {
+    selectedMove = findBestBotMove(moves);
+  } else {
+    const enemy = BOT_COLOR === 'w' ? 'b' : 'w';
+    const captures = moves.filter(m => board[m.to.r][m.to.c] && board[m.to.r][m.to.c].color === enemy);
+    const checks = moves.filter(m => {
+      const nb = cloneBoard(board);
+      nb[m.to.r][m.to.c] = nb[m.from.r][m.from.c];
+      nb[m.from.r][m.from.c] = null;
+      return isKingAttacked(nb, enemy);
+    });
+
+    const r = Math.random();
+    if (captures.length > 0 && r < 0.35) {
+      selectedMove = captures[Math.floor(Math.random() * captures.length)];
+    } else if (checks.length > 0 && r < 0.48) {
+      selectedMove = checks[Math.floor(Math.random() * checks.length)];
+    } else {
+      selectedMove = moves[Math.floor(Math.random() * moves.length)];
+    }
+  }
+
+  executeMove(selectedMove.from.r, selectedMove.from.c, selectedMove.to.r, selectedMove.to.c, isGeniusMoment);
+}
+function updateTurnState() {
+  const statusEl = document.getElementById('status');
+  const frozenBtn = document.getElementById('activate-frozen-btn');
+  const rushBtn = document.getElementById('end-rush-btn');
+  const frozenList = getFrozenPawns(turn);
+
+  const humanTurn = !gameOver && turn !== BOT_COLOR;
+  frozenBtn.style.display = (frozenList.length > 0 && humanTurn) ? 'inline-block' : 'none';
+  rushBtn.style.display = (rushMovesLeft > 0 && humanTurn) ? 'inline-block' : 'none';
+
+  const myKings = getKings(board, turn);
+  if (myKings.length === 0 && !hasThreateningPawns(board, turn)) {
+    gameOver = true;
+    frozenBtn.style.display = 'none';
+    rushBtn.style.display = 'none';
+    statusEl.innerText = `Игра окончена! Победили ${turn === 'w' ? 'Чёрные (Бот)' : 'Белые'} (Король уничтожен).`;
+    return;
+  }
+
+  wasInCheckAtStartOfTurn = isKingAttacked(board, turn);
+  const legalMoves = getAllLegalMoves(turn);
+
+  if (legalMoves.length === 0 && frozenList.length === 0) {
+    if (rushMovesLeft > 0) {
+      endTurn();
+      return;
+    }
+    gameOver = true;
+    frozenBtn.style.display = 'none';
+    rushBtn.style.display = 'none';
+    if (wasInCheckAtStartOfTurn && myKings.length === 1 && !hasThreateningPawns(board, turn)) {
+      statusEl.innerText = `МАТ! Победили ${turn === 'w' ? 'Чёрные (Бот)' : 'Белые'}!`;
+    } else {
+      statusEl.innerText = `ПАТ! Ничья.`;
+    }
+    return;
+  }
+
+  const sideLabel = turn === 'w' ? 'белых' : 'чёрных (Бот 150 ЭЛО)';
+  let text = `Ход ${sideLabel}`;
+  if (rushMovesLeft > 0) text += ` 🔥 КРОВАВЫЙ РАШ!`;
+  if (pickingFrozenForPromo) text += ` — выберите замороженную пешку (❄) на доске`;
+  if (wasInCheckAtStartOfTurn) text += ` ⚠️ ШАХ (Ярость активна на взятия)!`;
+  if (lockedPiecePos) text += ` (Превращённой фигурой ходить нельзя, если нет пата)`;
+  statusEl.innerText = text;
+
+  scheduleBotIfNeeded();
+}
+
+function handleFrozenButtonClick() {
+  if (gameOver || turn === BOT_COLOR) return;
+  const frozenList = getFrozenPawns(turn);
+  if (frozenList.length === 0) return;
+
+  if (frozenList.length === 1) {
+    promoTarget = { r: frozenList[0].r, c: frozenList[0].c };
+    openPromoModal(true);
+  } else {
+    pickingFrozenForPromo = true;
+    selected = null;
+    validMoves = [];
+    updateTurnState();
+    render();
+  }
+}
+
+function handleCellClick(r, c) {
+  if (gameOver || turn === BOT_COLOR) return;
+
+  if (pickingFrozenForPromo) {
+    const p = board[r][c];
+    if (p && p.color === turn && p.frozen) {
+      pickingFrozenForPromo = false;
+      promoTarget = { r, c };
+      openPromoModal(true);
+      render();
+    }
+    return;
+  }
+
+  if (selected) {
+    const move = validMoves.find(m => m.r === r && m.c === c);
+    if (move) {
+      executeMove(selected.r, selected.c, r, c);
+      return;
+    }
+  }
+
+  const p = board[r][c];
+  if (p && p.color === turn) {
+    selected = { r, c };
+    let ignoreLock = false;
+    if (lockedPiecePos && lockedPiecePos.r === r && lockedPiecePos.c === c) {
+      const otherMoves = getAllLegalMoves(turn).filter(m => m.from.r !== r || m.from.c !== c);
+      if (otherMoves.length === 0) ignoreLock = true;
+    }
+    validMoves = getLegalMovesForPiece(r, c, ignoreLock);
+  } else {
+    selected = null;
+    validMoves = [];
+  }
+  render();
+}
+
+function executeMove(fr, fc, tr, tc, isGeniusMoment = false) {
+  const piece = board[fr][fc];
+  const captured = board[tr][tc];
+  const enemy = turn === 'w' ? 'b' : 'w';
+  const wasCapture = !!(captured && captured.color === enemy);
+
+  board[tr][tc] = piece;
+  board[fr][fc] = null;
+  selected = null;
+  validMoves = [];
+
+  if (piece.type === 'P' && (tr === 0 || tr === 7)) {
+    promoTarget = { r: tr, c: tc };
+    isBonusPromo = false;
+    if (turn === BOT_COLOR) {
+      applyPromotion(chooseBotPromotionType(isGeniusMoment));
+    } else {
+      openPromoModal(false);
+      render();
+    }
+    return;
+  }
+
+  const myKings = getKings(board, turn);
+  const enemyKings = getKings(board, enemy);
+  const enemyInCheckNow = isKingAttacked(board, enemy);
+
+  if (
+    wasInCheckAtStartOfTurn &&
+    enemyInCheckNow &&
+    myKings.length === 1 && !hasThreateningPawns(board, turn) &&
+    enemyKings.length === 1 && !hasThreateningPawns(board, enemy)
+  ) {
+    gameOver = true;
+    rushMovesLeft = 0;
+    render();
+    document.getElementById('status').innerText = `🤝 НИЧЬЯ (6-й вариант)! Встречный шах при последних королях!`;
+    return;
+  }
+
+  if (wasCapture && rushMovesLeft === 0 && getKings(board, enemy).length > 0) {
+    rushMovesLeft = 1;
+    updateTurnState();
+    render();
+    return;
+  }
+
+  endTurn();
+}
+
+function endTurn() {
+  turn = turn === 'w' ? 'b' : 'w';
+  lockedPiecePos = null;
+  pickingFrozenForPromo = false;
+  rushMovesLeft = 0;
+  updateTurnState();
+  render();
+}
+
+function openPromoModal(bonusMode) {
+  isBonusPromo = bonusMode;
+  const modal = document.getElementById('promo-modal');
+  const choices = document.getElementById('promo-choices');
+  const title = document.getElementById('promo-title');
+  const closeBtn = document.getElementById('close-promo');
+  choices.innerHTML = '';
+
+  const inCheck = isKingAttacked(board, turn);
+
+  if (bonusMode) {
+    title.innerText = 'Выберите фигуру для замороженной пешки';
+    closeBtn.style.display = 'inline-block';
+  } else {
+    title.innerText = 'Превращение пешки (можно оставить пешкой ❄)';
+    closeBtn.style.display = 'none';
+  }
+
+  const options = ['Q', 'R', 'B', 'N', 'K'];
+  if (!bonusMode) options.push('P');
+
+  options.forEach(type => {
+    const btn = document.createElement('button');
+    btn.className = 'promo-btn';
+    btn.innerText = PIECES[turn][type];
+
+    if (type === 'K' && !inCheck) {
+      btn.disabled = true;
+      btn.title = 'В короля можно превратиться только под шахом!';
+    }
+
+    btn.onclick = () => applyPromotion(type);
+    choices.appendChild(btn);
+  });
+
+  modal.style.display = 'flex';
+}
+
+function closePromoModal() {
+  document.getElementById('promo-modal').style.display = 'none';
+}
+
+function applyPromotion(type) {
+  const { r, c } = promoTarget;
+  const targetPiece = board[r][c];
+  if (!targetPiece) return;
+
+  if (type === 'P') {
+    targetPiece.frozen = true;
+  } else {
+    targetPiece.type = type;
+    targetPiece.frozen = false;
+    if (isBonusPromo) {
+      lockedPiecePos = { r, c };
+    }
+  }
+  closePromoModal();
+
+  if (isBonusPromo) {
+    updateTurnState();
+    render();
+  } else {
+    const enemy = turn === 'w' ? 'b' : 'w';
+    const myKings = getKings(board, turn);
+    const enemyKings = getKings(board, enemy);
+    const enemyInCheckNow = isKingAttacked(board, enemy);
+
+    if (
+      wasInCheckAtStartOfTurn &&
+      enemyInCheckNow &&
+      myKings.length === 1 && !hasThreateningPawns(board, turn) &&
+      enemyKings.length === 1 && !hasThreateningPawns(board, enemy)
+    ) {
+      gameOver = true;
+      rushMovesLeft = 0;
+      render();
+      document.getElementById('status').innerText = `🤝 НИЧЬЯ (6-й вариант)! Встречный шах при последних королях!`;
+      return;
+    }
+    endTurn();
+  }
+}
+
+function render() {
+  const boardEl = document.getElementById('board');
+  boardEl.innerHTML = '';
+
+  const wCheck = isKingAttacked(board, 'w');
+  const bCheck = isKingAttacked(board, 'b');
+
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const cell = document.createElement('div');
+      cell.className = 'cell ' + ((r + c) % 2 === 0 ? 'light' : 'dark');
+
+      if (selected && selected.r === r && selected.c === c) {
+        cell.classList.add('selected');
+      }
+
+      const isMove = validMoves.some(m => m.r === r && m.c === c);
+      if (isMove) {
+        if (board[r][c]) cell.classList.add('valid-capture');
+        else cell.classList.add('valid-move');
+      }
+
+      const p = board[r][c];
+      if (p) {
+        cell.innerText = PIECES[p.color][p.type];
+        if (p.type === 'K' && ((p.color === 'w' && wCheck) || (p.color === 'b' && bCheck))) {
+          cell.classList.add('in-check');
+        }
+        if (p.frozen) {
+          const badge = document.createElement('div');
+          badge.className = 'frozen-badge';
+          badge.innerText = '❄';
+          cell.appendChild(badge);
+        }
+      }
+
+      cell.onclick = () => handleCellClick(r, c);
+      boardEl.appendChild(cell);
+    }
+  }
+}
+
+initGame();
+</script>
+</body>
+</html>
+
